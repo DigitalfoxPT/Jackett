@@ -1,0 +1,141 @@
+name: Repository Retention
+
+on:
+  schedule:
+    - cron: '23 4,16 * * *'
+  workflow_run:
+    workflows: [Windows x64 Build]
+    branches: [master]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Preview deletions without changing the repository
+        type: boolean
+        default: true
+
+permissions:
+  actions: write
+  contents: write
+
+concurrency:
+  group: repository-retention
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    if: >-
+      github.repository == 'DigitalfoxPT/Jackett' &&
+      github.ref == 'refs/heads/master' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        (github.event.workflow_run.event == 'push' ||
+         github.event.workflow_run.event == 'workflow_dispatch')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+
+    steps:
+      - name: Delete completed workflow runs older than 72 hours
+        shell: bash
+        run: |
+          cutoff=$(date -u -d '72 hours ago' +%FT%TZ)
+          endpoint="repos/$GITHUB_REPOSITORY/actions/runs"
+          run_ids=$(gh api --paginate --method GET "$endpoint" \
+            -f status=completed -f "created=<$cutoff" -F per_page=100 \
+            --jq '.workflow_runs[].id')
+
+          if [[ -z "$run_ids" ]]; then
+            echo 'No completed workflow runs older than 72 hours.'
+            exit 0
+          fi
+
+          while IFS= read -r run_id; do
+            if [[ "$DRY_RUN" == true ]]; then
+              echo "Would delete workflow run $run_id"
+            else
+              gh api --method DELETE "$endpoint/$run_id"
+              echo "Deleted workflow run $run_id"
+            fi
+          done <<< "$run_ids"
+
+      - name: Keep the three newest releases and their tags
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          node <<'NODE'
+          const { execFileSync } = require('node:child_process');
+
+          const repository = process.env.GITHUB_REPOSITORY;
+          const dryRun = process.env.DRY_RUN === 'true';
+          const keepCount = 3;
+
+          function api(...args) {
+            return execFileSync('gh', ['api', ...args], {
+              encoding: 'utf8',
+              maxBuffer: 32 * 1024 * 1024,
+              stdio: ['ignore', 'pipe', 'inherit'],
+            });
+          }
+
+          function listReleases() {
+            const pages = JSON.parse(api('--paginate', '--slurp', `repos/${repository}/releases?per_page=100`));
+            return pages.flat();
+          }
+
+          function remove(endpoint, label) {
+            if (dryRun) {
+              console.log(`Would delete ${label}`);
+              return;
+            }
+            api('--method', 'DELETE', `repos/${repository}/${endpoint}`);
+            console.log(`Deleted ${label}`);
+          }
+
+          const [owner, name] = repository.split('/');
+          const tagsQuery = `
+            query($owner: String!, $name: String!, $endCursor: String) {
+              repository(owner: $owner, name: $name) {
+                refs(refPrefix: "refs/tags/", first: 100, after: $endCursor,
+                     orderBy: {field: TAG_COMMIT_DATE, direction: DESC}) {
+                  nodes { name }
+                  pageInfo { hasNextPage endCursor }
+                }
+              }
+            }`;
+          const tagPages = JSON.parse(api('graphql', '--paginate', '--slurp',
+            '-f', `query=${tagsQuery}`, '-f', `owner=${owner}`, '-f', `name=${name}`));
+          const tags = tagPages.flatMap(page => page.data.repository.refs.nodes.map(tag => tag.name));
+
+          const releases = listReleases();
+          const published = releases.filter(release => !release.draft && release.published_at);
+          published.sort((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at) || b.id - a.id);
+          const obsolete = published.slice(keepCount);
+
+          for (const release of obsolete) {
+            remove(`releases/${release.id}`, `release ${JSON.stringify(release.tag_name)}`);
+          }
+
+          // Recheck releases after deletion to protect drafts and newly published tags.
+          const obsoleteIds = new Set(obsolete.map(release => release.id));
+          const remaining = listReleases().filter(release => !dryRun || !obsoleteIds.has(release.id));
+          const protectedTags = new Set(remaining.map(release => release.tag_name));
+          const retainedTags = new Set(tags.filter(tag => protectedTags.has(tag)));
+
+          // Fill unused slots with the tags on the most recent commits.
+          for (const tag of tags) {
+            if (retainedTags.size >= keepCount) break;
+            retainedTags.add(tag);
+          }
+
+          console.log(`Keeping releases: ${JSON.stringify(published.slice(0, keepCount).map(release => release.tag_name))}`);
+          console.log(`Keeping tags: ${JSON.stringify([...retainedTags])}`);
+          for (const tag of tags) {
+            if (retainedTags.has(tag)) continue;
+            const ref = tag.split('/').map(encodeURIComponent).join('/');
+            remove(`git/refs/tags/${ref}`, `tag ${JSON.stringify(tag)}`);
+          }
+          NODE
