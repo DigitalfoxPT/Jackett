@@ -170,3 +170,15 @@ jobs:
 
           # A missing legacy release is expected and must not make the step fail.
           exit 0
+
+  retention:
+    name: Apply repository retention
+    needs: build
+    if: >-
+      github.repository == 'DigitalfoxPT/Jackett' &&
+      github.ref == 'refs/heads/master' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    permissions:
+      actions: write
+      contents: write
+    uses: ./.github/workflows/repository-retention.yml
