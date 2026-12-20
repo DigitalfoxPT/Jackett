@@ -20,7 +20,55 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  maintenance:
+    if: github.repository == 'DigitalfoxPT/Jackett' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Check fork workflow states
+        shell: bash
+        run: |
+          set -euo pipefail
+          workflows=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows")
+          jq -r '.workflows[] | [.name, .state] | @tsv' <<< "$workflows"
+          for file in upstream-sync windows-build repository-retention; do
+            jq -e --arg path ".github/workflows/$file.yml" \
+              'any(.workflows[]; .path == $path and .state == "active")' <<< "$workflows" >/dev/null ||
+              { echo "::error::$file is missing or inactive"; exit 1; }
+          done
+
+      - name: Record repository status after 40 days without a master commit
+        if: "!cancelled()"
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          head=$(gh api "$repo/commits/master")
+          last=$(jq -er '.commit.committer.date' <<< "$head")
+          sha=$(jq -er '.sha' <<< "$head")
+          age=$(( $(date -u +%s) - $(date -u -d "$last" +%s) ))
+          if (( age < 40 * 86400 )); then
+            echo "Recent master activity ($last). No maintenance commit needed."
+            exit 0
+          fi
+          path=".github/jackett-status.md"
+          files=$(gh api "$repo/contents/.github?ref=$sha")
+          blob=$(jq -r --arg path "$path" '.[] | select(.path == $path) | .sha' <<< "$files")
+          args=()
+          if [[ -n "$blob" ]]; then args+=(-f "sha=$blob"); fi
+          content=$(printf '# Jackett maintenance\n\nLast master commit checked: %s (%s).\nChecked at %s UTC after 40 days of inactivity.\n' "$sha" "$last" "$(date -u +'%F %T')" | base64 -w0)
+          gh api --method PUT "$repo/contents/$path" -f branch=master "${args[@]}" \
+            -f message="Record Jackett status to keep scheduled checks active" \
+            -f "content=$content" --jq '.commit.html_url'
+
   sync:
+    needs: maintenance
+    if: "!cancelled() && github.repository == 'DigitalfoxPT/Jackett' && github.ref == 'refs/heads/master'"
     name: Merge Jackett upstream
     runs-on: windows-2025-vs2026
     env:

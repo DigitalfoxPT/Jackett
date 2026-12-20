@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - master
+    paths-ignore:
+      - '.github/workflows/upstream-sync.yml'
+      - '.github/jackett-status.md'
   pull_request:
     branches:
       - master
