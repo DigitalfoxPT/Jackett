@@ -263,6 +263,8 @@ namespace Jackett.Updater
                 "Definitions/alabala.yml", // switch to *-API
                 "Definitions/alein.yml",
                 "Definitions/alexfilm.yml",
+                "Definitions/alingpt.yml",
+                "Definitions/alingpt-api.yml",
                 "Definitions/alleenretail.yml",
                 "Definitions/anaschcc.yml",
                 "Definitions/angietorrents.yml",
@@ -386,6 +388,7 @@ namespace Jackett.Updater
                 "Definitions/darmowetorenty.yml", // migrated to C#
                 "Definitions/datascene.yml", // switch to *-API #8682
                 "Definitions/datatalli.yml",
+                "Definitions/deep-water-api.yml",
                 "Definitions/demonoid-clone.yml",
                 "Definitions/demonoid.yml",
                 "Definitions/demonsite.yml",
@@ -870,6 +873,7 @@ namespace Jackett.Updater
                 "Definitions/torrentoyunindir.yml",
                 "Definitions/torrentparadise.yml",
                 "Definitions/torrentproject.yml",
+                "Definitions/torrentproject2.yml",
                 "Definitions/torrentqq.yml",
                 "Definitions/torrentquest.yml",
                 "Definitions/torrentrex.yml",
@@ -897,6 +901,7 @@ namespace Jackett.Updater
                 "Definitions/tosky.yml",
                 "Definitions/totallykids.yml",
                 "Definitions/totheglorycookie.yml", // renamed totheglory2fa
+                "Definitions/tr4ker.yml",
                 "Definitions/trackeros-api.yml",
                 "Definitions/trackeros.yml", // switch to *-API #12808
                 "Definitions/trellas.yml", // renamed to magico
